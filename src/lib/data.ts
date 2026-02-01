@@ -1,81 +1,73 @@
-import { PlaceHolderImages } from './placeholder-images';
+import { collection, query, orderBy, getDocs } from "firebase/firestore";
+import { ref, getDownloadURL } from "firebase/storage";
+import { db, storage } from "./ai";
 
-type Photo = {
+// KEEPING THE TYPES SAFE
+export type Photo = {
   id: string;
   url: string;
+  title: string;
   alt: string;
   width: number;
   height: number;
   peopleIds: string[];
+  faces: number;
 };
 
-type Person = {
+export type Person = {
   id: string;
   name: string;
   avatarUrl: string;
   photoCount: number;
 };
 
-const getPlaceholderImage = (id: string) => {
-  const img = PlaceHolderImages.find((p) => p.id === id);
-  if (!img) {
-    // Fallback for safety, though this shouldn't happen with correct data
-    return { imageUrl: 'https://picsum.photos/seed/error/400/400', description: 'Error' };
+// 1. REAL PHOTO FETCHING (Async)
+// We use a function now because we are fetching from the cloud
+export async function getPhotos(): Promise<Photo[]> {
+  try {
+    const photosCol = collection(db, "photos");
+    const q = query(photosCol, orderBy("processedAt", "desc"));
+    const snapshot = await getDocs(q);
+
+    const photos: Photo[] = await Promise.all(
+      snapshot.docs.map(async (doc) => {
+        const data = doc.data();
+        // Get the secure download URL from Storage
+        const storageRef = ref(storage, data.filePath);
+        const url = await getDownloadURL(storageRef);
+
+        return {
+          id: doc.id,
+          url: url,
+          title: data.description || "Processing...", // Gemini Description
+          alt: data.description || "CloudFace Photo",
+          width: 500, // Default aspect ratio for grid
+          height: 500, // Default aspect ratio for grid
+          peopleIds: [], // Face grouping coming soon
+          faces: data.faceCount || 0
+        };
+      })
+    );
+
+    return photos;
+  } catch (error) {
+    console.error("Error fetching photos:", error);
+    return [];
   }
-  return img;
-};
-
-// Extract width and height from picsum URL
-const getDimsFromUrl = (url: string) => {
-    const parts = url.split('/');
-    const height = parseInt(parts.pop() || '400');
-    const width = parseInt(parts.pop() || '400');
-    return { width, height };
 }
 
+// 2. SAFE PLACEHOLDERS (So the UI doesn't crash)
+// We'll wire these up to the real DB in the next sprint
 export const people: Person[] = [
-  { id: '1', name: 'Alex Doe', avatarUrl: getPlaceholderImage('person_1').imageUrl, photoCount: 3 },
-  { id: '2', name: 'Jamie Smith', avatarUrl: getPlaceholderImage('person_2').imageUrl, photoCount: 2 },
-  { id: '3', name: 'Sam Jones', avatarUrl: getPlaceholderImage('person_3').imageUrl, photoCount: 4 },
-  { id: '4', name: 'Taylor Brown', avatarUrl: getPlaceholderImage('person_4').imageUrl, photoCount: 2 },
-  { id: '5', name: 'Morgan Lee', avatarUrl: getPlaceholderImage('person_5').imageUrl, photoCount: 1 },
-  { id: '6', name: 'Casey Williams', avatarUrl: getPlaceholderImage('person_6').imageUrl, photoCount: 3 },
+    { id: '1', name: 'You', avatarUrl: 'https://ui-avatars.com/api/?name=You', photoCount: 0 }
 ];
-
-const galleryImageIds = Array.from({ length: 12 }, (_, i) => `gallery_${i + 1}`);
-
-const assignPeopleToPhotos = (photoId: string): string[] => {
-    const photoNum = parseInt(photoId.split('_')[1]);
-    const assigned: string[] = [];
-    if ([1, 5, 9].includes(photoNum)) assigned.push('1'); // Alex
-    if ([2, 9].includes(photoNum)) assigned.push('2'); // Jamie
-    if ([3, 7, 10, 12].includes(photoNum)) assigned.push('3'); // Sam
-    if ([4, 12].includes(photoNum)) assigned.push('4'); // Taylor
-    if ([6].includes(photoNum)) assigned.push('5'); // Morgan
-    if ([8, 11, 12].includes(photoNum)) assigned.push('6'); // Casey
-    return assigned;
-}
-
-
-export const photos: Photo[] = galleryImageIds.map(id => {
-    const placeholder = getPlaceholderImage(id);
-    const { width, height } = getDimsFromUrl(placeholder.imageUrl);
-    return {
-        id,
-        url: placeholder.imageUrl,
-        alt: placeholder.description,
-        width,
-        height,
-        peopleIds: assignPeopleToPhotos(id)
-    }
-});
 
 export const user = {
     name: "Demo User",
     email: "user@example.com",
-    avatarUrl: getPlaceholderImage('user_avatar').imageUrl,
+    avatarUrl: "https://ui-avatars.com/api/?name=Demo+User",
     storage: {
-        used: 0.78, // GB
-        total: 1.0, // GB
+        used: 0.1, // GB
+        total: 5.0, // 5GB Pro Limit
     }
-}
+};
